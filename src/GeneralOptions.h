@@ -52,6 +52,8 @@ namespace TVTest
 		bool Create(HWND hwndOwner) override;
 
 	// CGeneralOptions
+		LPCTSTR GetDriverDirectory() const;
+		bool SetDriverDirectory(LPCTSTR pszDirectory);
 		DefaultDriverType GetDefaultDriverType() const;
 		LPCTSTR GetDefaultDriverName() const;
 		bool SetDefaultDriverName(LPCTSTR pszDriverName);

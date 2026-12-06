@@ -47,6 +47,79 @@ static HANDLE GetCurrentThreadHandle()
 }
 
 
+static bool IsBundledBonDriverFileName(LPCTSTR pszFileName)
+{
+	static const LPCTSTR BundledDrivers[] = {
+		TEXT("BonDriver_Pipe.dll"),
+		TEXT("BonDriver_UDP.dll"),
+		TEXT("BonDriver_TCP.dll"),
+	};
+
+	for (const LPCTSTR pszBundled : BundledDrivers) {
+		if (::lstrcmpi(pszFileName, pszBundled) == 0)
+			return true;
+	}
+	return false;
+}
+
+
+static bool HasBonDriverFiles(const String &Directory, bool fExcludeBundled)
+{
+	CFilePath SearchPattern(Directory.c_str());
+	if (!SearchPattern.Append(TEXT("BonDriver*.dll")))
+		return false;
+
+	WIN32_FIND_DATA wfd;
+	const HANDLE hFind = ::FindFirstFileEx(
+		SearchPattern.c_str(), FindExInfoBasic, &wfd,
+		FindExSearchNameMatch, nullptr, 0);
+	if (hFind == INVALID_HANDLE_VALUE)
+		return false;
+
+	bool fFound = false;
+	do {
+		if ((wfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+			if (!fExcludeBundled || !IsBundledBonDriverFileName(wfd.cFileName)) {
+				fFound = true;
+				break;
+			}
+		}
+	} while (::FindNextFile(hFind, &wfd));
+
+	::FindClose(hFind);
+
+	return fFound;
+}
+
+
+static bool ResolveRelativeDriverInDirectory(
+	const String &Directory, const String &DriverName, CFilePath *pResolvedPath)
+{
+	CFilePath Candidate;
+	if (PathUtil::RelativeToAbsolute(&Candidate, Directory, DriverName)
+			&& Candidate.IsFileExists()) {
+		if (pResolvedPath != nullptr)
+			*pResolvedPath = Candidate;
+		return true;
+	}
+
+	// LoadLibrary の仕様に合わせて、拡張子が省略されている場合は .dll を補って確認する
+	String Extension;
+	if (!PathUtil::GetExtension(DriverName, &Extension) || Extension.empty()) {
+		String DriverNameWithExt(DriverName);
+		DriverNameWithExt += TEXT(".dll");
+		if (PathUtil::RelativeToAbsolute(&Candidate, Directory, DriverNameWithExt)
+				&& Candidate.IsFileExists()) {
+			if (pResolvedPath != nullptr)
+				*pResolvedPath = Candidate;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
 
 
 #ifndef _DEBUG
@@ -772,6 +845,23 @@ int CAppMain::Main(HINSTANCE hInstance, LPCTSTR pszCmdLine, int nCmdShow)
 	// Buffered paint の初期化
 	CBufferedPaint::Initialize();
 
+	// 初回起動時に BonDriver サブフォルダが存在する場合は既定の検索フォルダとして採用する
+	// ただし TVTest.exe 直下に独自の BonDriver が置かれ、BonDriver サブフォルダ内に独自の BonDriver が無い場合は直下を優先する
+	if (m_fFirstExecute) {
+		String AppDir;
+		if (GetAppDirectory(&AppDir)) {
+			CFilePath BonDriverDir(AppDir.c_str());
+			if (BonDriverDir.Append(TEXT("BonDriver"))
+					&& ::PathIsDirectory(BonDriverDir.c_str())) {
+				if (!(HasBonDriverFiles(AppDir, true) && !HasBonDriverFiles(BonDriverDir, true))) {
+					CoreEngine.SetDriverDirectory(TEXT("BonDriver"));
+					GeneralOptions.SetDriverDirectory(TEXT("BonDriver"));
+					AddLog(TEXT("初回起動のため BonDriver の検索フォルダに \"BonDriver\" を設定します。"));
+				}
+			}
+		}
+	}
+
 	// BonDriver の検索
 	{
 		String Directory;
@@ -835,6 +925,26 @@ int CAppMain::Main(HINSTANCE hInstance, LPCTSTR pszCmdLine, int nCmdShow)
 		RecordOptions.SetChanged();
 	} else if (!CmdLineOptions.m_DriverName.empty()) {
 		DriverFileName = CmdLineOptions.m_DriverName;
+		if (m_fFirstExecute && PathUtil::IsRelative(DriverFileName)) {
+			String CurDriverDir;
+			String AppDir;
+			if (CoreEngine.GetDriverDirectoryPath(&CurDriverDir)
+					&& !ResolveRelativeDriverInDirectory(CurDriverDir, DriverFileName, nullptr)
+					&& GetAppDirectory(&AppDir)) {
+				CFilePath BonDriverDir(AppDir.c_str());
+				const bool fHasBonDriverDir =
+					BonDriverDir.Append(TEXT("BonDriver"))
+					&& ::PathIsDirectory(BonDriverDir.c_str());
+				const String &AltDir =
+					(::lstrcmpi(CurDriverDir.c_str(), AppDir.c_str()) == 0 && fHasBonDriverDir)
+					? static_cast<const String &>(BonDriverDir) : AppDir;
+				CFilePath FallbackPath;
+				if (::lstrcmpi(AltDir.c_str(), CurDriverDir.c_str()) != 0
+						&& ResolveRelativeDriverInDirectory(AltDir, DriverFileName, &FallbackPath)) {
+					DriverFileName = FallbackPath;
+				}
+			}
+		}
 	} else if (!CmdLineOptions.m_fNoDriver) {
 		GeneralOptions.GetFirstDriverName(&DriverFileName);
 	}

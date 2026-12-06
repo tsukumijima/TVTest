@@ -113,6 +113,22 @@ bool CGeneralOptions::Create(HWND hwndOwner)
 }
 
 
+LPCTSTR CGeneralOptions::GetDriverDirectory() const
+{
+	return m_BonDriverDirectory.c_str();
+}
+
+
+bool CGeneralOptions::SetDriverDirectory(LPCTSTR pszDirectory)
+{
+	if (pszDirectory == nullptr)
+		m_BonDriverDirectory.clear();
+	else
+		m_BonDriverDirectory = pszDirectory;
+	return true;
+}
+
+
 CGeneralOptions::DefaultDriverType CGeneralOptions::GetDefaultDriverType() const
 {
 	return m_DefaultDriverType;
